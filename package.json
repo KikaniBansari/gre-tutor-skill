@@ -1,0 +1,13 @@
+{
+  "name": "gre-tutor-skill",
+  "version": "2.0.0",
+  "description": "GRE tutor + exam-realistic adaptive mock tests: a Claude skill, a browser test, and a zero-dependency MCP server for Claude, ChatGPT, Gemini and Grok.",
+  "bin": { "gre-tutor-mcp": "mcp/server.js" },
+  "scripts": {
+    "mcp": "node mcp/server.js",
+    "mcp:http": "node mcp/server.js --http",
+    "build": "node build-md.js"
+  },
+  "engines": { "node": ">=18" },
+  "files": ["mcp/", "engine.js", "questions.js", "questions-s2.js", "vocab.js", "SKILL.md"]
+}

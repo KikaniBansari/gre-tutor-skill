@@ -1,16 +1,17 @@
-// Regenerates demo-test.md from questions.js:  node build-md.js
+// Regenerates demo-test.md (all sections + answer key) and vocab.md from the data files:  node build-md.js
 const fs = require("fs");
-const T = require("./questions.js");
+const { T } = require("./engine.js");
+const VOCAB = require("./vocab.js");
 const L = "ABCDEF";
 const QC = ["Quantity A is greater.", "Quantity B is greater.", "The two quantities are equal.", "The relationship cannot be determined from the information given."];
 const out = [], key = [];
 out.push(`# ${T.title}\n`);
 out.push("> Original practice questions in the style of the GRE General Test. Not affiliated with or endorsed by ETS.\n");
-out.push("**Examiner note (for Claude):** present sections in order with their time limits. Do not reveal anything below *Answer key* until the user has finished.\n");
-out.push(`## Analytical Writing — Analyze an Issue (${T.awa.minutes} min)\n\n> ${T.awa.prompt}\n\n${T.awa.instructions}\n`);
+out.push("**Examiner note (for Claude):** Diagnostic = AWA + V1 + Q1. Full mock = AWA → V1 → V2 (tier from V1: ≥9/12 hard, 5–8 medium, ≤4 easy) → Q1 → Q2 (same rule). Present one section at a time with its time limit; never reveal the routed tier or anything below *Answer key* until the student has finished. If the gre-tutor MCP server is connected, prefer its start_test tool — it keeps the key and the clock.\n");
+out.push(`## Analytical Writing — Analyze an Issue (${T.awa.minutes} min)\n\nPick one prompt:\n\n` + T.awa.prompts.map((p, i) => `${i + 1}. ${p}`).join("\n") + `\n\n${T.awa.instructions}\n`);
 for (const s of T.sections) {
   out.push(`## ${s.name} (${s.questions.length} questions · ${s.minutes} min)\n`);
-  if (s.id === "Q1") out.push("For Quantitative Comparison questions, choose:\n" + QC.map((c, i) => `(${L[i]}) ${c}`).join("  \n") + "\n");
+  if (s.stage === 1 && s.measure === "Q") out.push("For Quantitative Comparison questions, choose:\n" + QC.map((c, i) => `(${L[i]}) ${c}`).join("  \n") + "\n");
   key.push(`\n### ${s.name}\n`);
   let lastP = null, lastD = null;
   s.questions.forEach((q, i) => {
@@ -19,7 +20,7 @@ for (const s of T.sections) {
     lastP = q.passage || null;
     if (q.data && q.data !== lastD) {
       const d = T.data[q.data];
-      out.push(`*Questions based on the following table — ${d.caption}:*\n\n| Year | Revenue |\n|---|---|\n` + d.rows.map(r => `| ${r[0]} | ${r[1]} |`).join("\n") + "\n");
+      out.push(`*Questions based on the following table — ${d.caption}:*\n\n| ${d.head.join(" | ")} |\n|${d.head.map(() => "---").join("|")}|\n` + d.rows.map(r => `| ${r.join(" | ")} |`).join("\n") + "\n");
     }
     lastD = q.data || null;
     let ans;
@@ -43,4 +44,10 @@ for (const s of T.sections) {
 }
 out.push("---\n\n## Answer key & explanations\n\n" + key.join("\n") + "\n");
 fs.writeFileSync(__dirname + "/demo-test.md", out.join("\n"));
-console.log("demo-test.md written");
+const groups = {};
+for (const w of VOCAB) (groups[w.group] = groups[w.group] || []).push(w);
+fs.writeFileSync(__dirname + "/vocab.md",
+  `# High-frequency GRE vocabulary (${VOCAB.length} words)\n\nGrouped by meaning, the way Sentence Equivalence tests them. The MCP server's vocab_due / vocab_record tools drill these with spaced repetition (Leitner boxes: 0, 1, 2, 4, 8, 16, 32 days).\n\n` +
+  Object.entries(groups).map(([g, ws]) => `## ${g}\n\n` + ws.map((w) => `- **${w.word}** — ${w.def}`).join("\n")).join("\n\n") +
+  "\n\n## How Dr. Vale drills these\n1. 10 words per round, asked as cluster prompts (\"two words meaning *harshly criticize*\").\n2. A miss sends the word back to box 0; it returns until mastered (box 4+).\n3. A word counts as learned only once the student uses it correctly in a GRE-style sentence.\n");
+console.log("demo-test.md and vocab.md written");

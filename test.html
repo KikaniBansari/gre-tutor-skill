@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GRE Diagnostic Mock</title>
+<title>GRE Adaptive Mock</title>
 <style>
   :root { --ink:#1b1f24; --muted:#5b6470; --line:#d7dce2; --bg:#f4f5f7; --bar:#2b3a4a; --accent:#1f6feb; --ok:#1a7f37; --bad:#cf222e; --mark:#bf8700; }
   * { box-sizing: border-box; }
@@ -52,7 +52,7 @@
 </head>
 <body>
 <header>
-  <span class="title" id="hTitle">GRE Diagnostic Mock</span>
+  <span class="title" id="hTitle">GRE Adaptive Mock</span>
   <span id="hPos"></span>
   <button id="bCalc" hidden>Calculator</button>
   <button id="bMark" hidden>Mark</button>
@@ -66,12 +66,15 @@
   <div class="k"></div>
 </div>
 <script src="questions.js"></script>
+<script src="questions-s2.js"></script>
+<script src="engine.js"></script>
 <script>
-const T = GRE_TEST, L = "ABCDEF", $ = s => document.querySelector(s);
-const QC = ["Quantity A is greater.", "Quantity B is greater.", "The two quantities are equal.", "The relationship cannot be determined from the information given."];
-const st = { stage: "intro", sec: 0, q: 0, answers: {}, marked: {}, used: {}, essay: "", end: 0, tick: null, hideTime: false };
+const G = GRE_ENGINE, T = G.T, L = G.L, $ = s => document.querySelector(s);
+const st = { stage: "intro", steps: [], si: 0, cur: null, q: 0, answers: {}, marked: {}, used: {}, done: [], essay: "", awaPrompt: "", tick: null, hideTime: false };
 const key = (s, q) => `${s}-${q}`;
 const app = $("#app");
+const mmss = s => s == null ? "—" : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+const pastResults = () => JSON.parse(localStorage.getItem("gre-history") || "[]");
 
 function startTimer(min, onEnd) {
   clearInterval(st.tick);
@@ -87,51 +90,76 @@ function startTimer(min, onEnd) {
 $("#bTime").onclick = () => { st.hideTime = !st.hideTime; };
 
 function intro() {
+  const h = pastResults().slice(-5).reverse();
   app.innerHTML = `<div class="card"><h1>${T.title}</h1>
-  <p>This diagnostic mirrors the first half of the GRE General Test:</p>
-  <ul><li>Analytical Writing — Analyze an Issue · ${T.awa.minutes} min</li>
-  ${T.sections.map(s => `<li>${s.name} · ${s.questions.length} questions · ${s.minutes} min</li>`).join("")}</ul>
-  <p>Like the real test: you may move freely within a section, mark questions and use the Review screen. You cannot return to a section once you leave it. There is no penalty for guessing — never leave a blank. A basic calculator is available in Quant only.</p>
-  <p class="meta">Original practice questions in the GRE style. Not affiliated with ETS. Score estimates are rough.</p>
-  <div class="nav"><button class="btn ghost" onclick="startSection(0)">Skip essay</button><button class="btn" onclick="awa()">Begin with the essay</button></div></div>`;
+  <p>Exam-realistic GRE practice. Like the real test, <b>section 2 of each measure adapts</b> to how you did on section 1.</p>
+  <table class="data"><tr><th>Mode</th><th>Sections</th><th>Time</th></tr>
+  <tr><td><b>Full adaptive mock</b></td><td>Essay · Verbal 1 (12) · Verbal 2 (15, adaptive) · Quant 1 (12) · Quant 2 (15, adaptive)</td><td>≈ 1 h 58 min</td></tr>
+  <tr><td><b>Diagnostic</b></td><td>Essay · Verbal 1 (12) · Quant 1 (12)</td><td>≈ 69 min</td></tr></table>
+  <p>You may move freely within a section, mark questions and use the Review screen. You cannot return to a section once you leave it. No penalty for guessing — never leave a blank. Basic calculator in Quant only.</p>
+  <label><input type="checkbox" id="withAwa" checked> Include the 30-minute essay</label>
+  <div class="nav"><button class="btn ghost" onclick="begin('diagnostic')">Diagnostic</button><button class="btn" onclick="begin('full')">Full adaptive mock</button></div>
+  ${h.length ? `<h2>Your recent results</h2><table class="data"><tr><th>Date</th><th>Mode</th><th>Verbal</th><th>Quant</th></tr>${h.map(r => `<tr><td>${r.date}</td><td>${r.mode}</td><td>${r.V || "—"}</td><td>${r.Q || "—"}</td></tr>`).join("")}</table>` : ""}
+  <p class="meta">Original practice questions in the GRE style. Not affiliated with ETS. Score estimates are rough.</p></div>`;
+}
+
+function begin(mode) {
+  st.mode = mode;
+  st.steps = mode === "full" ? ["V1", "V2", "Q1", "Q2"] : ["V1", "Q1"];
+  if ($("#withAwa").checked) st.steps.unshift("AWA");
+  st.awaPrompt = T.awa.prompts[Math.floor(Math.random() * T.awa.prompts.length)];
+  st.si = 0; next();
+}
+
+function next() {
+  const step = st.steps[st.si];
+  if (!step) return results();
+  if (step === "AWA") return awa();
+  let id = step;
+  if (step.length === 2 && step[1] === "2") { // adaptive: route from stage-1 result of the same measure
+    const s1 = G.section(step[0] + "1"), c = s1.questions.filter((q, i) => G.grade(q, st.answers[key(s1.id, i)])).length;
+    id = `${step}-${G.route(c, s1.questions.length)}`;
+  }
+  startSection(id);
 }
 
 function awa() {
   st.stage = "awa"; $("#hTitle").textContent = "Analytical Writing"; $("#hPos").textContent = "";
   app.innerHTML = `<div class="card"><div class="meta">Analyze an Issue · ${T.awa.minutes} minutes</div>
-  <blockquote><b>${T.awa.prompt}</b></blockquote><p>${T.awa.instructions}</p>
+  <blockquote><b>${st.awaPrompt}</b></blockquote><p>${T.awa.instructions}</p>
   <textarea id="essay" spellcheck="false" placeholder="Type your response here (spell-check is off, as on the real test)">${st.essay}</textarea>
   <div class="nav"><span class="meta" id="wc">0 words</span><button class="btn" onclick="endAwa()">Finish essay</button></div></div>`;
   const ta = $("#essay");
   ta.oninput = () => { st.essay = ta.value; $("#wc").textContent = (ta.value.trim().match(/\S+/g) || []).length + " words"; };
   startTimer(T.awa.minutes, endAwa);
 }
-function endAwa() { st.used.AWA = Math.round((Date.now() - st.startedAt) / 1000); startSection(0); }
+function endAwa() { st.used.AWA = Math.round((Date.now() - st.startedAt) / 1000); st.si++; between("Analytical Writing"); }
 
-function startSection(i) {
-  st.stage = "sec"; st.sec = i; st.q = 0;
-  const s = T.sections[i];
-  $("#hTitle").textContent = s.name;
+function startSection(id) {
+  st.stage = "sec"; st.cur = G.section(id); st.q = 0; st.done.push(id);
+  $("#hTitle").textContent = st.cur.stage === 2 ? st.cur.name.replace(/ \(.+\)$/, "") : st.cur.name;
   ["#bMark", "#bReview"].forEach(b => $(b).hidden = false);
-  $("#bCalc").hidden = !s.id.startsWith("Q"); $("#calc").style.display = "none";
-  startTimer(s.minutes, () => endSection(true));
+  $("#bCalc").hidden = st.cur.measure !== "Q"; $("#calc").style.display = "none";
+  startTimer(st.cur.minutes, () => endSection(true));
   show();
 }
 
+function table(d) { return `<b>${d.caption}</b><table class="data"><tr>${d.head.map(h => `<th>${h}</th>`).join("")}</tr>${d.rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>`; }
+
 function show() {
-  const s = T.sections[st.sec], q = s.questions[st.q], k = key(s.id, st.q), a = st.answers[k];
+  const s = st.cur, q = s.questions[st.q], k = key(s.id, st.q), a = st.answers[k];
   $("#hPos").textContent = `Question ${st.q + 1} of ${s.questions.length}`;
   $("#bMark").textContent = st.marked[k] ? "Unmark" : "Mark";
   let left = "", body = "";
   if (q.passage) left = `<div class="meta">Questions are based on the following passage.</div><p>${T.passages[q.passage]}</p>`;
-  if (q.data) { const d = T.data[q.data]; left = `<div class="meta">Questions are based on the following data.</div><b>${d.caption}</b><table class="data"><tr><th>Year</th><th>Revenue</th></tr>${d.rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("")}</table>`; }
+  if (q.data) left = `<div class="meta">Questions are based on the following data.</div>${table(T.data[q.data])}`;
   if (q.type === "tc") {
     body = `<div class="meta">For each blank select one entry from the corresponding column of choices. Fill all blanks in the way that best completes the text.</div><p>${q.prompt}</p>` +
       q.blanks.map((b, bi) => `<div class="blank">${q.blanks.length > 1 ? `<div class="h">Blank (${["i", "ii", "iii"][bi]})</div>` : ""}${b.map(c => `<label><input type="radio" name="b${bi}" value="${c}" ${a && a[bi] === c ? "checked" : ""}> ${c}</label>`).join("")}</div>`).join("");
   } else if (q.type === "qc") {
     body = `<div class="meta">Compare Quantity A and Quantity B, using additional information centered above the two quantities if such information is given.</div>
       ${q.info ? `<p style="text-align:center">${q.info}</p>` : ""}<table class="qc"><tr><th>Quantity A</th><th>Quantity B</th></tr><tr><td>${q.qa}</td><td>${q.qb}</td></tr></table>` +
-      QC.map((c, ci) => `<label class="choice"><input type="radio" name="c" value="${ci}" ${a && a[0] === ci ? "checked" : ""}> ${c}</label>`).join("");
+      G.QC_CHOICES.map((c, ci) => `<label class="choice"><input type="radio" name="c" value="${ci}" ${a && a[0] === ci ? "checked" : ""}> ${c}</label>`).join("");
   } else if (q.type === "numeric") {
     body = `<div class="meta">Enter your answer as an integer, a decimal, or a fraction (e.g. 3/4).</div><p>${q.prompt}</p><input class="num" id="num" value="${a ?? ""}" autocomplete="off">`;
   } else {
@@ -146,79 +174,76 @@ function show() {
 }
 
 function save() {
-  const s = T.sections[st.sec], q = s.questions[st.q], k = key(s.id, st.q);
+  if (st.stage !== "sec") return;
+  const s = st.cur, q = s.questions[st.q], k = key(s.id, st.q);
+  if (!document.querySelector("#app input")) return;
   if (q.type === "tc") st.answers[k] = q.blanks.map((_, bi) => (document.querySelector(`input[name=b${bi}]:checked`) || {}).value || null);
   else if (q.type === "numeric") st.answers[k] = $("#num").value.trim();
   else st.answers[k] = [...document.querySelectorAll("input[name=c]:checked")].map(x => +x.value);
 }
-function answered(q, a) {
-  if (a == null) return false;
-  if (q.type === "tc") return a.every(Boolean);
-  if (q.type === "numeric") return a !== "";
-  return a.length > 0;
-}
 function go(d) {
-  const n = T.sections[st.sec].questions.length;
+  const n = st.cur.questions.length;
   if (st.q + d >= n) return review();
   st.q = Math.max(0, st.q + d); show();
 }
-$("#bMark").onclick = () => { const k = key(T.sections[st.sec].id, st.q); st.marked[k] = !st.marked[k]; if (st.stage === "sec") show(); };
-$("#bReview").onclick = () => review();
+$("#bMark").onclick = () => { if (st.stage !== "sec") return; const k = key(st.cur.id, st.q); st.marked[k] = !st.marked[k]; show(); };
+$("#bReview").onclick = () => st.stage === "sec" && review();
 
 function review() {
-  const s = T.sections[st.sec];
+  const s = st.cur;
   $("#hPos").textContent = "Review";
-  app.innerHTML = `<div class="card"><h2>Review — ${s.name}</h2><p class="meta">Blue edge = answered · gold outline = marked. Click a question to go to it.</p>
-  <div class="grid">${s.questions.map((q, i) => { const k = key(s.id, i), an = answered(q, st.answers[k]); return `<button class="${an ? "ans" : ""} ${st.marked[k] ? "mk" : ""}" onclick="st.q=${i};show()">Q${i + 1} · ${an ? "Answered" : "Not answered"}${st.marked[k] ? " · Marked" : ""}</button>`; }).join("")}</div>
+  app.innerHTML = `<div class="card"><h2>Review</h2><p class="meta">Blue edge = answered · gold outline = marked. Click a question to go to it.</p>
+  <div class="grid">${s.questions.map((q, i) => { const k = key(s.id, i), an = G.answered(q, st.answers[k]); return `<button class="${an ? "ans" : ""} ${st.marked[k] ? "mk" : ""}" onclick="st.q=${i};show()">Q${i + 1} · ${an ? "Answered" : "Not answered"}${st.marked[k] ? " · Marked" : ""}</button>`; }).join("")}</div>
   <div class="nav"><button class="btn ghost" onclick="show()">Return to question</button><button class="btn" onclick="if(confirm('End this section? You cannot return to it.'))endSection(false)">End section</button></div></div>`;
 }
 
 function endSection(timeUp) {
-  const s = T.sections[st.sec];
+  const s = st.cur;
   st.used[s.id] = Math.min(s.minutes * 60, Math.round((Date.now() - st.startedAt) / 1000));
   if (timeUp) alert("Time is up for this section.");
-  if (st.sec + 1 < T.sections.length) {
-    clearInterval(st.tick);
-    app.innerHTML = `<div class="card"><h2>Section complete.</h2><p>Next: ${T.sections[st.sec + 1].name} · ${T.sections[st.sec + 1].questions.length} questions · ${T.sections[st.sec + 1].minutes} min.</p><div class="nav"><button class="btn" onclick="startSection(${st.sec + 1})">Begin next section</button></div></div>`;
-  } else results();
+  st.si++; between(s.stage === 2 ? s.name.replace(/ \(.+\)$/, "") : s.name);
 }
 
-function correct(q, a) {
-  if (!answered(q, a)) return false;
-  if (q.type === "tc") return q.answer.every((x, i) => x === a[i]);
-  if (q.type === "numeric") { const v = a.includes("/") ? a.split("/").reduce((p, c) => p / c) : parseFloat(a); return Math.abs(v - q.answer) < 1e-9; }
-  return a.length === q.answer.length && q.answer.every(x => a.includes(x));
+function between(prev) {
+  clearInterval(st.tick); st.stage = "between";
+  ["#bMark", "#bReview", "#bCalc"].forEach(b => $(b).hidden = true); $("#calc").style.display = "none"; $("#timer").textContent = ""; $("#hPos").textContent = "";
+  const nxt = st.steps[st.si];
+  if (!nxt) return results();
+  const label = nxt === "AWA" ? "Analytical Writing" : nxt.length === 2 && nxt[1] === "2" ? `${nxt[0] === "V" ? "Verbal" : "Quantitative"} Reasoning — Section 2 · 15 questions · ${nxt[0] === "V" ? 23 : 26} min` : `${G.section(nxt).name} · 12 questions · ${G.section(nxt).minutes} min`;
+  app.innerHTML = `<div class="card"><h2>${prev}: section complete.</h2><p>Next: ${label}.</p><div class="nav"><button class="btn" onclick="next()">Begin next section</button></div></div>`;
 }
-function fmtAns(q, a) {
-  if (!answered(q, a)) return "—";
-  if (q.type === "tc") return a.join(" / ");
-  if (q.type === "numeric") return a;
-  return a.map(x => L[x]).sort().join(", ");
-}
-function band(p) {
-  return p >= .9 ? "163–170" : p >= .8 ? "158–163" : p >= .65 ? "152–158" : p >= .5 ? "147–152" : p >= .35 ? "142–147" : "130–142";
-}
-const mmss = s => s == null ? "—" : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 function results() {
   clearInterval(st.tick); st.stage = "done";
   ["#bMark", "#bReview", "#bCalc"].forEach(b => $(b).hidden = true); $("#calc").style.display = "none";
   $("#timer").textContent = ""; $("#hTitle").textContent = "Results"; $("#hPos").textContent = "";
-  let html = `<div class="card"><h1>Results</h1>`, txt = [`RESULTS — ${T.title}`];
-  for (const s of T.sections) {
-    const n = s.questions.length, right = s.questions.filter((q, i) => correct(q, st.answers[key(s.id, i)])).length, p = right / n;
-    const route = right >= 9 ? "hard" : right >= 5 ? "medium" : "easy";
-    html += `<h2>${s.name}: ${right}/${n} (${Math.round(p * 100)}%)</h2><p class="meta">Time used ${mmss(st.used[s.id])} of ${s.minutes}:00 · Second section would be routed: <b>${route}</b> · Rough projected band (wide, S1 only): <b>${band(p)}</b></p>`;
-    txt.push(`${s.id}: ${right}/${n} (${Math.round(p * 100)}%) · time ${mmss(st.used[s.id])}/${s.minutes}:00 · routed ${route} · rough band ${band(p)}`);
+  const sc = {}; for (const id of st.done) { const s = G.section(id); sc[id] = s.questions.filter((q, i) => G.grade(q, st.answers[key(id, i)])).length; }
+  const rec = { date: new Date().toISOString().slice(0, 10), mode: st.mode };
+  let html = `<div class="card"><h1>Results</h1><table class="data"><tr><th>Measure</th><th>Section 1</th><th>Routed to</th><th>Section 2</th><th>Projected (rough)</th></tr>`;
+  const txt = [`RESULTS — ${T.title} (${st.mode})`];
+  for (const m of ["V", "Q"]) {
+    const s1 = G.section(m + "1"); if (!(m + "1" in sc)) continue;
+    const id2 = st.done.find(x => x.startsWith(m + "2")), tier = id2 ? G.section(id2).tier : null;
+    const p = G.project(sc[m + "1"], 12, tier, id2 ? sc[id2] : 0), ps = `${p.low}–${p.high}${p.point ? ` (≈${p.point})` : ""}`;
+    rec[m] = ps;
+    html += `<tr><td>${m === "V" ? "Verbal" : "Quant"}</td><td>${sc[m + "1"]}/12</td><td>${G.route(sc[m + "1"], 12)}</td><td>${id2 ? `${sc[id2]}/15` : "—"}</td><td><b>${ps}</b> <span class="meta">${p.note}</span></td></tr>`;
+    txt.push(`${m === "V" ? "Verbal" : "Quant"}: S1 ${sc[m + "1"]}/12 → routed ${G.route(sc[m + "1"], 12)}${id2 ? ` · S2 ${sc[id2]}/15 (${tier})` : ""} · projected ${ps} (${p.note})`);
+  }
+  html += `</table>`;
+  for (const id of st.done) {
+    const s = G.section(id);
+    html += `<h2>${s.name}: ${sc[id]}/${s.questions.length}</h2><p class="meta">Time used ${mmss(st.used[id])} of ${s.minutes}:00</p>`;
+    txt.push(`\n${s.id}: ${sc[id]}/${s.questions.length} · time ${mmss(st.used[id])}/${s.minutes}:00`);
     s.questions.forEach((q, i) => {
-      const a = st.answers[key(s.id, i)], ok = correct(q, a), ca = q.type === "tc" ? q.answer.join(" / ") : q.type === "numeric" ? String(q.answer) : q.answer.map(x => L[x]).join(", ");
-      html += `<div class="rev"><b class="${ok ? "ok" : "bad"}">${ok ? "✔" : "✘"} Q${i + 1}</b> <span class="meta">${q.type.toUpperCase()} · ${q.diff}${st.marked[key(s.id, i)] ? " · marked" : ""}</span><br>Your answer: <b>${fmtAns(q, a)}</b> · Correct: <b>${ca}</b><div class="ex">${q.explain}</div></div>`;
-      txt.push(`  ${s.id}-${i + 1} [${q.type}, ${q.diff}] ${ok ? "RIGHT" : "WRONG"} — mine: ${fmtAns(q, a)} · key: ${ca}${st.marked[key(s.id, i)] ? " · marked" : ""}`);
+      const a = st.answers[key(id, i)], ok = G.grade(q, a), mk = st.marked[key(id, i)] ? " · marked" : "";
+      html += `<div class="rev"><b class="${ok ? "ok" : "bad"}">${ok ? "✔" : "✘"} Q${i + 1}</b> <span class="meta">${q.type.toUpperCase()} · ${q.diff}${mk}</span><br>Your answer: <b>${G.format(q, a)}</b> · Correct: <b>${G.key(q)}</b><div class="ex">${q.explain}</div></div>`;
+      txt.push(`  ${id}-${i + 1} [${q.type}, ${q.diff}] ${ok ? "RIGHT" : G.answered(q, a) ? "WRONG" : "BLANK"} — mine: ${G.format(q, a)} · key: ${G.key(q)}${mk}`);
     });
   }
-  if (st.essay.trim()) txt.push(`\nAWA ESSAY (time ${mmss(st.used.AWA)}, ${(st.essay.trim().match(/\S+/g) || []).length} words)\nPrompt: ${T.awa.prompt}\n---\n${st.essay.trim()}`);
-  txt.push("\nDr. Vale: please debrief me — score my essay, tag each miss in my error log, and give me my adaptive second sections.");
-  html += `<div class="nav"><button class="btn" id="copy">Copy results for Claude</button></div></div>`;
+  if (st.essay.trim()) txt.push(`\nAWA ESSAY (time ${mmss(st.used.AWA)}, ${(st.essay.trim().match(/\S+/g) || []).length} words)\nPrompt: ${st.awaPrompt}\n---\n${st.essay.trim()}`);
+  txt.push("\nDr. Vale: please debrief me — score my essay, tag each miss in my error log, and tell me what to work on next.");
+  localStorage.setItem("gre-history", JSON.stringify([...pastResults(), rec]));
+  html += `<div class="nav"><button class="btn ghost" onclick="location.reload()">Home</button><button class="btn" id="copy">Copy results for Claude</button></div></div>`;
   app.innerHTML = html;
   $("#copy").onclick = async () => { const t = txt.join("\n"); try { await navigator.clipboard.writeText(t); $("#copy").textContent = "Copied ✔"; } catch { prompt("Copy this:", t); } };
 }

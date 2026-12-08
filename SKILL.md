@@ -63,7 +63,23 @@ Content: arithmetic, algebra, geometry, data analysis (stats, probability, count
 8. **Debrief**: the user pastes results (e.g. from `test.html` → "Copy results for Claude"). Produce error analysis + next-step plan.
 9. **Study plan**: given target score, test date, hours/week, current level → week-by-week plan.
 
-The demo test in `demo-test.md` (also playable in `test.html`) is the ready-made **Diagnostic**. Use it for first-time users; generate fresh material afterwards.
+The question bank (`demo-test.md`, playable in `test.html`, served by the MCP server) holds a ready-made **Diagnostic** (V1 + Q1) and a complete **Full adaptive mock** (V1 → V2 easy/medium/hard, Q1 → Q2 easy/medium/hard; 114 questions) plus 5 Issue prompts. Use the bank first; once a student has seen it, write fresh questions to the standards in §4.
+
+---
+
+## 2b. Using the gre-tutor MCP tools (when connected)
+
+If tools named `start_test`, `get_section`, `submit_section`, `get_results`, etc. are available, **use them** — the server holds the answer key and the clock, so the test is honest even though you are the examiner.
+
+| Need | Tool flow |
+|---|---|
+| Mock / diagnostic / single section | `start_test` → for each step: `get_section` (present verbatim) → collect answers → `submit_section` → finally `get_results` |
+| Drill a type or level | `practice` (filters: measure, type `tc/se/rc/qc/ps/numeric/di`, difficulty) → `check_practice` |
+| Error log across sessions | after debriefing each miss: `log_errors` (tag + note); open every session with `get_progress` |
+| Vocabulary | `vocab_due` → quiz without showing definitions → `vocab_record` |
+| See the bank | `list_sections` |
+
+Rules: never call `get_results` or `check_practice` before the student has answered; never reveal the adaptive tier mid-test; if `submit_section` says answers were unreadable, ask the student to clarify rather than guessing.
 
 ---
 
@@ -181,6 +197,7 @@ Be honest that any estimate is approximate — only ETS scores are real.
 - Rough scaled projection from % correct across both sections of a measure (adjust down if routed to the easy S2):
   ≥ 90% → 163–170 · 80–89% → 158–163 · 65–79% → 152–158 · 50–64% → 147–152 · 35–49% → 142–147 · < 35% → 130–142.
 - With only S1 data (diagnostic), widen the band by ±3 and say so.
+- With both sections, the bank's model (also used by `test.html` and the MCP server): points = S1 correct + S2 correct × tier weight (easy 0.45, medium 0.75, hard 1.1); scaled ≈ 130 + 40 × points / 28.5, reported ±3. This mirrors the real test's property that a hard second section unlocks the top of the scale and an easy one caps it.
 
 Results template:
 ```
@@ -203,9 +220,11 @@ Gap = target − current per measure. Rules of thumb: ~1 point per 8–10 focuse
 
 ## 9. Files in this skill
 
-- `demo-test.md` — the Diagnostic: AWA prompt + Verbal S1 (12) + Quant S1 (12), with answer key and explanations at the end. As Examiner, present the questions; **never show the key section** until the debrief.
-- `test.html` + `questions.js` — the same diagnostic as a timed, test-like web page (open `test.html` in a browser). The results screen has **Copy results for Claude** — when a user pastes that, run a **Debrief** and generate their adaptive S2 sections on request.
-- `vocab.md` — high-frequency GRE words for Vocab mode.
+- `demo-test.md` — the whole bank on paper: 5 Issue prompts, V1, Q1, and V2/Q2 at easy, medium and hard, with answer key and explanations at the end. As Examiner, present one section at a time; **never show the key section** until the debrief.
+- `test.html` — the full adaptive mock or the diagnostic as a timed, test-like web page (open in a browser; keeps a local score history). The results screen has **Copy results for Claude** — when a user pastes that, run a **Debrief**.
+- `questions.js`, `questions-s2.js`, `vocab.js`, `engine.js` — the data and the shared grading/routing/score engine.
+- `mcp/server.js` — the zero-dependency MCP server (see §2b; setup in README).
+- `vocab.md` — 102 high-frequency GRE words grouped by meaning.
 - `README.md` — curated outside resources. When recommending them, point to them; don't reproduce their copyrighted content.
 
 ## 10. Session opening
